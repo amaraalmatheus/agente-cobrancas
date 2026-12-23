@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Assinatura, Chamado, Cliente, Fatura, Pagamento, Plano
-from app.routers import assinaturas, chamados, clientes, faturas
+from app.routers import agente, assinaturas, chamados, clientes, faturas
 
 app = FastAPI(
     title="Agente de Cobranças",
@@ -24,6 +24,7 @@ app.include_router(clientes.router)
 app.include_router(assinaturas.router)
 app.include_router(faturas.router)
 app.include_router(chamados.router)
+app.include_router(agente.router)
 
 
 @app.get("/", tags=["sistema"])
