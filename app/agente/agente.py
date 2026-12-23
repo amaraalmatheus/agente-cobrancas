@@ -12,18 +12,28 @@ Como funciona, a cada mensagem do cliente:
 import json
 import os
 import time
-from dataclasses import dataclass, field
-from datetime import date
+import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime
+from pathlib import Path
 
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from app.agente.ferramentas import FERRAMENTAS, FERRAMENTAS_POR_NOME
 
 load_dotenv()
 
 MAX_PASSOS = 8
+
+# Erros temporários da API do Gemini: vale a pena esperar e tentar de novo.
+#   429 = cota estourada (ex.: mais de 15 requisições no mesmo minuto)
+#   500/503 = instabilidade do lado do Google
+CODIGOS_TEMPORARIOS = {429, 500, 503}
+ESPERAS_EM_SEGUNDOS = [5, 15, 30]  # espera cada vez mais entre as tentativas
+
+ARQUIVO_DE_LOG = Path(os.getenv("LOG_DIR", "logs")) / "conversas.jsonl"
 
 INSTRUCOES = """Você é o assistente de suporte de cobranças de um serviço de streaming por assinatura.
 Data de hoje: {hoje}.
@@ -35,6 +45,8 @@ Regras:
 - Investigue antes de concluir: para dúvidas sobre cobrança, consulte faturas E pagamentos.
 - Cobrança em duplicidade ou cobrança após o cancelamento: abra um chamado e informe o
   número do chamado ao cliente. Você não pode fazer estornos; quem faz é a equipe humana.
+- ANTES de abrir um chamado, consulte os chamados do cliente. Se já existir um chamado
+  aberto para o mesmo problema, NÃO abra outro: informe o número do chamado existente.
 - Pagamento recusado: explique o motivo da recusa e oriente o cliente a atualizar a forma de pagamento.
 - Responda em português, de forma curta, educada e objetiva. Valores no formato R$ 39,90.
 - Não mostre ids internos ao cliente, exceto o número do chamado.
@@ -50,6 +62,7 @@ class Resultado:
     chamadas_ao_modelo: int = 0
     tokens: int = 0
     segundos: float = 0.0
+    erro: str | None = None
 
 
 class Agente:
@@ -57,6 +70,7 @@ class Agente:
         self.client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
         self.modelo = modelo or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.mostrar_passos = mostrar_passos
+        self.conversa_id = uuid.uuid4().hex  # identifica a conversa nos logs
         self.historico: list[types.Content] = []  # memória da conversa
         self.config = types.GenerateContentConfig(
             system_instruction=INSTRUCOES.format(hoje=date.today().strftime("%d/%m/%Y")),
@@ -70,12 +84,27 @@ class Agente:
     def responder(self, mensagem: str) -> Resultado:
         inicio = time.perf_counter()
         resultado = Resultado(resposta="")
+        tamanho_inicial = len(self.historico)
         self.historico.append(types.Content(role="user", parts=[types.Part(text=mensagem)]))
 
-        for _ in range(MAX_PASSOS):
-            resposta = self.client.models.generate_content(
-                model=self.modelo, contents=self.historico, config=self.config
+        try:
+            self._rodar_loop(resultado)
+        except errors.APIError as erro:
+            # Desfaz esta rodada no histórico: se ficasse pela metade (ex.: uma chamada de
+            # ferramenta sem resposta), a próxima mensagem também daria erro.
+            del self.historico[tamanho_inicial:]
+            resultado.erro = f"{erro.code}: {erro.message}"
+            resultado.resposta = (
+                "Desculpe, estou com instabilidade no momento. Tente novamente em alguns minutos."
             )
+
+        resultado.segundos = round(time.perf_counter() - inicio, 2)
+        self._registrar_log(mensagem, resultado)
+        return resultado
+
+    def _rodar_loop(self, resultado: Resultado) -> None:
+        for _ in range(MAX_PASSOS):
+            resposta = self._chamar_modelo()
             resultado.chamadas_ao_modelo += 1
             if resposta.usage_metadata and resposta.usage_metadata.total_token_count:
                 resultado.tokens += resposta.usage_metadata.total_token_count
@@ -86,7 +115,7 @@ class Agente:
 
             if not resposta.function_calls:
                 resultado.resposta = resposta.text or ""
-                break
+                return
 
             partes_com_resultados = []
             for chamada in resposta.function_calls:
@@ -100,13 +129,28 @@ class Agente:
                     types.Part.from_function_response(name=chamada.name, response=saida)
                 )
             self.historico.append(types.Content(role="user", parts=partes_com_resultados))
-        else:
-            resultado.resposta = (
-                "Desculpe, não consegui concluir o atendimento. Vou encaminhar para um atendente."
-            )
 
-        resultado.segundos = round(time.perf_counter() - inicio, 2)
-        return resultado
+        resultado.erro = f"Limite de {MAX_PASSOS} passos atingido"
+        resultado.resposta = (
+            "Desculpe, não consegui concluir o atendimento. Vou encaminhar para um atendente."
+        )
+
+    def _chamar_modelo(self) -> types.GenerateContentResponse:
+        """Chama o Gemini, tentando de novo quando o erro é temporário (retry com backoff)."""
+        for tentativa in range(len(ESPERAS_EM_SEGUNDOS) + 1):
+            try:
+                return self.client.models.generate_content(
+                    model=self.modelo, contents=self.historico, config=self.config
+                )
+            except errors.APIError as erro:
+                ultima_tentativa = tentativa == len(ESPERAS_EM_SEGUNDOS)
+                if erro.code not in CODIGOS_TEMPORARIOS or ultima_tentativa:
+                    raise
+                espera = ESPERAS_EM_SEGUNDOS[tentativa]
+                if self.mostrar_passos:
+                    print(f"  ⏳ Erro {erro.code} do Gemini. Tentando de novo em {espera}s...")
+                time.sleep(espera)
+        raise RuntimeError("inalcançável")  # o loop sempre retorna ou lança erro
 
     def _executar(self, nome: str, argumentos: dict) -> dict:
         """Executa a ferramenta pedida pelo modelo, sem deixar um erro derrubar o agente."""
@@ -117,3 +161,20 @@ class Agente:
             return funcao(**argumentos)
         except Exception as erro:  # o modelo pode mandar argumentos errados
             return {"erro": f"Falha ao executar {nome}: {erro}"}
+
+    def _registrar_log(self, mensagem: str, resultado: Resultado) -> None:
+        """Salva uma linha JSON por mensagem (formato JSONL), para análise posterior.
+
+        Atenção: o log contém mensagens de clientes. Em produção, isso exigiria
+        cuidados de LGPD (prazo de retenção, mascarar dados pessoais etc.).
+        """
+        registro = {
+            "quando": datetime.now().isoformat(timespec="seconds"),
+            "conversa_id": self.conversa_id,
+            "modelo": self.modelo,
+            "mensagem": mensagem,
+            **asdict(resultado),
+        }
+        ARQUIVO_DE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with ARQUIVO_DE_LOG.open("a", encoding="utf-8") as arquivo:
+            arquivo.write(json.dumps(registro, ensure_ascii=False) + "\n")
