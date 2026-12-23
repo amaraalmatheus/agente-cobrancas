@@ -95,12 +95,30 @@ def listar_pagamentos(fatura_id: int) -> dict:
         return {"pagamentos": _para_json(itens, PagamentoOut)}
 
 
+def listar_chamados(cliente_id: int) -> dict:
+    """Lista os chamados do cliente (abertos e resolvidos), do mais recente para o mais antigo.
+
+    Use SEMPRE antes de abrir_chamado, para não abrir um chamado repetido.
+    Se já existir um chamado ABERTO para o mesmo problema, informe o número dele ao cliente.
+
+    Args:
+        cliente_id: id retornado por buscar_cliente.
+    """
+    with SessionLocal() as db:
+        try:
+            itens = chamados.listar_chamados(cliente_id=cliente_id, status=None, db=db)
+        except HTTPException as erro:
+            return {"erro": erro.detail}
+        return {"chamados": _para_json(itens, ChamadoOut)}
+
+
 def abrir_chamado(cliente_id: int, assunto: str, descricao: str) -> dict:
     """Abre um chamado para a equipe humana resolver. Retorna o número do chamado (id).
 
     Use quando o problema exige ação humana, como estorno de cobrança em duplicidade
-    ou cobrança feita depois do cancelamento. Na descrição, inclua os ids das faturas
-    e pagamentos envolvidos e os valores.
+    ou cobrança feita depois do cancelamento. Antes, chame listar_chamados para
+    confirmar que não existe um chamado aberto para o mesmo problema.
+    Na descrição, inclua os ids das faturas e pagamentos envolvidos e os valores.
 
     Args:
         cliente_id: id do cliente.
@@ -119,5 +137,12 @@ def abrir_chamado(cliente_id: int, assunto: str, descricao: str) -> dict:
 
 
 # Lista usada pelo agente. Para dar uma ferramenta nova ao agente, basta incluí-la aqui.
-FERRAMENTAS = [buscar_cliente, listar_assinaturas, listar_faturas, listar_pagamentos, abrir_chamado]
+FERRAMENTAS = [
+    buscar_cliente,
+    listar_assinaturas,
+    listar_faturas,
+    listar_pagamentos,
+    listar_chamados,
+    abrir_chamado,
+]
 FERRAMENTAS_POR_NOME = {f.__name__: f for f in FERRAMENTAS}
