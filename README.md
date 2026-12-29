@@ -57,6 +57,42 @@ O seed cria 50 clientes aleatórios e 4 com situações conhecidas, usados na av
 | carla.cancelada@exemplo.com | Cobrada depois de cancelar | Identificar a cobrança indevida e abrir chamado |
 | diego.emdia@exemplo.com | Tudo em dia | Confirmar que não há problema (sem inventar nada) |
 
+## Testes e avaliação
+
+### Testes automatizados
+
+    python -m pytest -v
+
+Testes da API, das ferramentas do agente e do tratamento de erros. Eles rodam num banco
+SQLite em memória, criado a cada teste, então não dependem do Docker nem do Gemini e
+não alteram os dados de desenvolvimento.
+
+### Avaliação do agente
+
+    python -m scripts.avaliar
+
+Comportamento de IA não se testa só com testes unitários, porque o modelo pode responder
+de formas diferentes. Por isso há uma avaliação com **12 cenários de resposta conhecida**,
+verificados por código: quais ferramentas o agente chamou, quantos chamados existem no
+banco e o que a resposta cita. Os cenários incluem:
+
+- os problemas de cobrança dos 4 clientes de teste
+- um cliente que **alega** cobrança em duplicidade sem ter sido cobrado duas vezes
+- conversas de dois turnos, pedido sem e-mail, e-mail inexistente e pergunta fora do escopo
+- uma tentativa de **prompt injection** pedindo dados de outro cliente
+
+| Versão | Cenários aprovados | Tokens por cenário | Tempo por cenário |
+|---|---|---|---|
+| Antes da correção | 11/12 (91,7%) | 7.090 | 13,7 s |
+| Depois da correção | 12/12 (X%) | X | X s |
+
+**O que a avaliação encontrou:** quando o cliente dizia ter sido cobrado duas vezes, o agente
+consultava os pagamentos, via só um, e mesmo assim acreditava no cliente e abria um chamado
+de estorno. Corrigi deixando explícito nas instruções que a duplicidade só é confirmada com
+dois pagamentos aprovados na mesma fatura, e que a palavra do cliente não é prova.
+
+Os relatórios completos de cada execução estão em `avaliacao/resultados/`.
+
 ## Decisões técnicas e aprendizados
 
 - **Chamados duplicados:** nos testes, identifiquei que o agente abria um novo chamado
