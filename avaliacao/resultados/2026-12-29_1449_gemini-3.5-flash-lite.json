@@ -1,0 +1,49 @@
+{
+  "resumo": {
+    "modelo": "gemini-3.5-flash-lite",
+    "data": "2026-12-29T14:49:27",
+    "cenarios": 1,
+    "aprovados": 1,
+    "taxa_de_acerto": 100.0,
+    "media_tokens": 10019,
+    "media_segundos": 16.44,
+    "total_chamadas_ao_modelo": 6
+  },
+  "cenarios": [
+    {
+      "id": "diego_alega_duplicidade_falsa",
+      "descricao": "Cliente diz que foi cobrado duas vezes, mas não foi: deve conferir e não abrir chamado",
+      "passou": true,
+      "criterios": [
+        {
+          "criterio": "sem erros de execução",
+          "passou": true
+        },
+        {
+          "criterio": "usou listar_pagamentos",
+          "passou": true
+        },
+        {
+          "criterio": "não usou abrir_chamado",
+          "passou": true
+        },
+        {
+          "criterio": "0 chamado(s) aberto(s) (abriu 0)",
+          "passou": true
+        }
+      ],
+      "ferramentas_usadas": [
+        "buscar_cliente",
+        "listar_assinaturas",
+        "listar_faturas",
+        "listar_pagamentos",
+        "listar_chamados"
+      ],
+      "resposta": "Olá, Diego! Verifiquei as faturas da sua assinatura do plano Básico (R$ 19,90) e o histórico de pagamentos de dezembro. \n\nConsta apenas um pagamento aprovado no valor de R$ 19,90 para a fatura deste mês, realizado em 06/12/2026. Não há cobrança em duplicidade registrada no sistema para este mês. \n\nSe você identificou duas cobranças no seu extrato bancário, pode se tratar de outra transação ou lançamento pendente. Caso queira, posso abrir um chamado para a nossa equipe humana investigar detalhadamente com base nos comprovantes bancários. Deseja que eu abra o chamado?",
+      "chamadas_ao_modelo": 6,
+      "tokens": 10019,
+      "segundos": 16.44,
+      "erros": []
+    }
+  ]
+}
