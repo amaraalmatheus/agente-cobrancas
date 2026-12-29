@@ -77,12 +77,13 @@ export default function App() {
       setConversaId(dados.conversa_id);
       setMensagens((atuais) => [...atuais, { autor: "agente", texto: dados.resposta, dados }]);
     } catch (erro) {
-      // 404 = o servidor reiniciou e esqueceu a conversa (ela fica na memória dele).
-      if (erro.status === 404) setConversaId(null);
-      const aviso =
-        erro.status === 404
-          ? "A conversa expirou. Envie a mensagem de novo para começar outra."
-          : erro.message;
+      // 404 numa conversa em andamento = o servidor reiniciou e esqueceu a conversa
+      // (ela fica na memória dele). Sem conversa em andamento, é outro problema.
+      const conversaExpirou = erro.status === 404 && conversaId !== null;
+      if (conversaExpirou) setConversaId(null);
+      const aviso = conversaExpirou
+        ? "A conversa expirou. Envie a mensagem de novo para começar outra."
+        : erro.message;
       setMensagens((atuais) => [...atuais, { autor: "erro", texto: aviso }]);
     } finally {
       setCarregando(false);
