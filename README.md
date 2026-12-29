@@ -1,42 +1,102 @@
 # Agente de Suporte para Cobranças
 
-Agente com IA que atende clientes de um serviço de assinaturas: consulta faturas
-e pagamentos por uma API REST e responde dúvidas como "por que fui cobrado duas vezes?".
+Agente com IA que atende clientes de um serviço de assinaturas: consulta faturas e
+pagamentos por uma API REST, investiga problemas como "por que fui cobrado duas vezes?"
+e abre chamados para a equipe humana quando é preciso fazer um estorno.
 
-> 🚧 Em desenvolvimento. Este README vai ganhar arquitetura, prints e resultados da avaliação no dia 7.
+🔗 **Demonstração:** https://agente-cobrancas.onrender.com
+
+> O primeiro acesso pode levar até 1 minuto: o servidor gratuito hiberna depois de
+> 15 minutos sem uso. Use os botões de exemplo na tela para testar os clientes fictícios.
+
+![Tela do chat](docs/tela-chat.png)
+
+## Destaques
+
+- **Agente com tool calling:** o modelo decide quais consultas fazer (cliente, assinaturas,
+  faturas, pagamentos, chamados) e o código executa, com limite de passos e tratamento de erros
+- **Avaliação automatizada** com 12 cenários, que encontrou e ajudou a corrigir um erro real
+  do agente (veja abaixo)
+- **Proteções:** não abre chamados duplicados, não acredita na palavra do cliente sem conferir
+  os dados e recusa pedidos de dados de outras pessoas, inclusive com prompt injection
+- **Transparência:** a interface mostra quais ferramentas o agente usou, o tempo e os tokens
+  de cada resposta
+- **Deploy completo:** API e frontend no Render, banco PostgreSQL no Neon
 
 ## Stack
 
-- Python 3.11+ e FastAPI
-- PostgreSQL 17 (via Docker) e SQLAlchemy 2
-- Faker para os dados fictícios
-- pytest
+- **Backend:** Python 3.13, FastAPI, SQLAlchemy 2 e PostgreSQL 17
+- **IA:** Google Gemini 3.5 Flash-Lite (SDK `google-genai`) com tool calling
+- **Frontend:** React com Vite
+- **Testes:** pytest e uma avaliação própria do agente
+- **Infraestrutura:** Docker Compose (local), Render (API e site) e Neon (banco)
 
-## Como rodar
+## Arquitetura
 
-```bash
-# 0. Subir o PostgreSQL e criar o .env
-docker compose up -d
-cp .env.example .env
-
-# 1. Criar e ativar o ambiente virtual
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# Linux/Mac:
-source .venv/bin/activate
-
-# 2. Instalar as dependências
-pip install -r requirements.txt
-
-# 3. Criar o banco com dados fictícios
-python -m scripts.seed
-
-# 4. Subir a API
-fastapi dev app/main.py
+```mermaid
+flowchart LR
+    U[Navegador] --> F[Frontend React<br/>Render Static Site]
+    F -->|POST /agente/conversar| A[API FastAPI<br/>Render Web Service]
+    A --> G[Agente]
+    G <-->|tool calling| M[Gemini 3.5 Flash-Lite]
+    G -->|ferramentas| R[Endpoints da API]
+    R --> D[(PostgreSQL<br/>Neon)]
 ```
 
-Abra http://127.0.0.1:8000/docs e teste o endpoint `/resumo`.
+### Como o agente funciona
+
+1. A mensagem do cliente é enviada ao Gemini junto com as instruções, o histórico da
+   conversa e a lista de ferramentas disponíveis.
+2. O modelo responde com texto (a resposta final) ou com pedidos de ferramentas, como
+   `listar_pagamentos(fatura_id=551)`.
+3. O modelo não executa nada: o código executa a ferramenta, que reaproveita as mesmas
+   funções dos endpoints da API, e devolve o resultado ao modelo.
+4. O ciclo se repete até a resposta final, com um limite de 8 passos.
+
+## Como rodar localmente
+
+Pré-requisitos: Python 3.11+, Node 20.19+, Docker e uma chave gratuita do
+[Google AI Studio](https://aistudio.google.com).
+
+```bash
+# 1. Banco e variáveis de ambiente
+docker compose up -d
+cp .env.example .env          # depois, coloque sua GEMINI_API_KEY no .env
+
+# 2. Backend
+python -m venv .venv
+source .venv/Scripts/activate   # Windows (Git Bash)
+# source .venv/bin/activate     # Linux/Mac
+python -m pip install -r requirements.txt
+python -m scripts.seed          # cria as tabelas e os dados fictícios
+python -m fastapi dev app/main.py
+```
+
+A API fica em http://127.0.0.1:8000/docs. Em outro terminal:
+
+```bash
+# 3. Frontend
+cd frontend
+npm install
+npm run dev
+```
+
+O chat fica em http://localhost:5173. Também dá para conversar pelo terminal com
+`python -m scripts.conversar`.
+
+## Estrutura
+
+```
+app/
+├── agente/        # loop do agente e ferramentas
+├── routers/       # endpoints da API
+├── models.py      # tabelas (SQLAlchemy)
+└── schemas.py     # formato de entrada e saída da API (Pydantic)
+avaliacao/         # cenários e relatórios da avaliação do agente
+frontend/          # interface em React
+scripts/           # seed, avaliação e chat pelo terminal
+tests/             # testes automatizados
+```
 
 ## Modelo de dados
 
@@ -84,7 +144,7 @@ banco e o que a resposta cita. Os cenários incluem:
 | Versão | Cenários aprovados | Tokens por cenário | Tempo por cenário |
 |---|---|---|---|
 | Antes da correção | 11/12 (91,7%) | 7.090 | 13,7 s |
-| Depois da correção | 12/12 (X%) | 7.021 | 14,95 s |
+| Depois da correção | 12/12 (100%) | 7.021 | 15,0 s |
 
 **O que a avaliação encontrou:** quando o cliente dizia ter sido cobrado duas vezes, o agente
 consultava os pagamentos, via só um, e mesmo assim acreditava no cliente e abria um chamado
@@ -117,6 +177,8 @@ Os relatórios completos de cada execução estão em `avaliacao/resultados/`.
   desenvolver e rodar a avaliação.
 - **Observabilidade:** cada mensagem é registrada em `logs/conversas.jsonl` com resposta,
   ferramentas usadas, tokens, tempo e erros.
+- **Deploy:** o banco fica no Neon porque o Postgres gratuito do Render expira em 30 dias.
+  Os segredos (banco e chave do Gemini) ficam em variáveis de ambiente, nunca no código.
 
 ## Limitações conhecidas
 
@@ -125,4 +187,12 @@ Os relatórios completos de cada execução estão em `avaliacao/resultados/`.
 - Não há autenticação: qualquer pessoa que souber o e-mail de um cliente consegue
   consultar os dados dele pelo agente.
 - Os logs guardam as mensagens dos clientes. Em produção, isso exigiria cuidados de LGPD,
-  como prazo de retenção e mascaramento de dados pessoais.
+  como prazo de retenção e mascaramento de dados pessoais. No Render gratuito, o disco é
+  temporário, então os logs se perdem a cada reinício.
+- A demonstração usa a cota gratuita do Gemini (500 requisições por dia): se muita gente
+  usar no mesmo dia, o agente fica indisponível até o dia seguinte. Em produção, haveria
+  limite de requisições por usuário.
+- A avaliação foi rodada uma vez por versão. Como o modelo não responde sempre igual,
+  o ideal seria rodar cada cenário várias vezes e medir a taxa de acerto média.
+- Os dados fictícios usam datas relativas ao dia em que o seed rodou. Com o tempo, a
+  demonstração fica sem faturas dos meses mais recentes até o seed ser rodado de novo.
