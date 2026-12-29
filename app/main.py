@@ -5,7 +5,9 @@ Rode com:
 
 Depois abra http://127.0.0.1:8000/docs para testar pelo navegador.
 """
+import os
 
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Depends, FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -18,6 +20,19 @@ app = FastAPI(
     title="Agente de Cobranças",
     description="API de assinaturas e pagamentos usada por um agente de suporte com IA.",
     version="0.2.0",
+)
+
+# Endereços autorizados a chamar a API pelo navegador (o frontend).
+# No deploy, o endereço do site publicado entra na variável CORS_ORIGINS.
+origens_permitidas = os.getenv(
+    "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+).split(",")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origens_permitidas,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 app.include_router(clientes.router)
