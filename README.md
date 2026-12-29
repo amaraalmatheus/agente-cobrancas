@@ -84,7 +84,7 @@ banco e o que a resposta cita. Os cenários incluem:
 | Versão | Cenários aprovados | Tokens por cenário | Tempo por cenário |
 |---|---|---|---|
 | Antes da correção | 11/12 (91,7%) | 7.090 | 13,7 s |
-| Depois da correção | 12/12 (X%) | X | X s |
+| Depois da correção | 12/12 (X%) | 7.021 | 14,95 s |
 
 **O que a avaliação encontrou:** quando o cliente dizia ter sido cobrado duas vezes, o agente
 consultava os pagamentos, via só um, e mesmo assim acreditava no cliente e abria um chamado
